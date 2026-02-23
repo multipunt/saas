@@ -1,4 +1,4 @@
-import { count, eq } from 'drizzle-orm'
+import { sql } from 'drizzle-orm'
 import { FREE_TODO_LIMIT, resolveTodoPlan } from '../../utils/todo-plan'
 import { toTodoItemResponse } from '../../utils/todo-items'
 
@@ -26,6 +26,17 @@ function parseCreateTodoBody(body: unknown): CreateTodoBody {
   return { title }
 }
 
+function createFreeTodoLimitError() {
+  return createError({
+    statusCode: 403,
+    statusMessage: 'Free todo limit reached',
+    data: {
+      code: 'FREE_TODO_LIMIT_REACHED',
+      maxItems: FREE_TODO_LIMIT
+    }
+  })
+}
+
 export default defineEventHandler(async (event) => {
   const { user } = await requireUserSession(event)
   const payload = parseCreateTodoBody(await readBody(event))
@@ -39,35 +50,21 @@ export default defineEventHandler(async (event) => {
   }
 
   const todo = limits.plan === 'free'
-    ? await db.transaction(async (tx: typeof db) => {
-        // Acquire the write lock before checking count so free-tier quota is enforced atomically.
-        const [{ value: totalItems }] = await tx
-          .select({ value: count() })
-          .from(schema.todoItem)
-          .where(eq(schema.todoItem.userId, user.id))
+    ? (await db.all<typeof schema.todoItem.$inferSelect>(sql`
+        insert into todo_item ("id", "userId", "title", "completed")
+        select ${values.id}, ${values.userId}, ${values.title}, ${values.completed}
+        where (
+          select count(*)
+          from todo_item
+          where "userId" = ${user.id}
+        ) < ${FREE_TODO_LIMIT}
+        returning "id", "userId", "title", "completed", "createdAt", "updatedAt"
+      `))[0]
+    : (await db.insert(schema.todoItem).values(values).returning())[0]
 
-        if (totalItems >= FREE_TODO_LIMIT) {
-          throw createError({
-            statusCode: 403,
-            statusMessage: 'Free todo limit reached',
-            data: {
-              code: 'FREE_TODO_LIMIT_REACHED',
-              maxItems: FREE_TODO_LIMIT
-            }
-          })
-        }
-
-        const [createdTodo] = await tx
-          .insert(schema.todoItem)
-          .values(values)
-          .returning()
-
-        return createdTodo
-      }, { behavior: 'immediate' })
-    : (await db
-        .insert(schema.todoItem)
-        .values(values)
-        .returning())[0]
+  if (!todo) {
+    throw createFreeTodoLimitError()
+  }
 
   return {
     item: toTodoItemResponse(todo)
