@@ -25,8 +25,8 @@ plans:
   - title: Standard
     description: A standard plan for small teams.
     price:
-      month: $19.9
-      year: $199.9
+      month: $1.99
+      year: $19.99
     highlight: true
     scale: true
     button:

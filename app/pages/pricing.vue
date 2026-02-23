@@ -65,7 +65,7 @@ const plans = computed<PricingPlanProps[]>(() => {
   const normalizedProPlan: PricingPlanProps = {
     title: 'Pro',
     description: proPlan.description || 'For teams that need paid billing features.',
-    price: proPlan.price?.month || '$19.9',
+    price: proPlan.price?.month || '$1.99',
     button: {
       ...(proPlan.button || {}),
       label: isSubscriptionResolving.value
